@@ -1,0 +1,36 @@
+ [build-system]
+ requires = ["setuptools>=68", "wheel"]
+ build-backend = "setuptools.build_meta"
+ 
+ [project]
+ name = "opprice"
+ version = "0.1.0"
+ description = "One Piece (JP) booster box price tracker with SQLite history."
+ readme = "readme.md"
+ requires-python = ">=3.10"
+ license = { text = "MIT" }
+ authors = [{ name = "opprice contributors" }]
+ dependencies = [
+   "beautifulsoup4>=4.12.3",
+   "lxml>=5.3.0",
+   "PyYAML>=6.0.2",
+   "requests>=2.32.3",
+   "rich>=13.9.4",
+   "tenacity>=9.0.0",
+   "typer>=0.12.5",
+ ]
+ 
+ [project.optional-dependencies]
+ dev = [
+   "pytest>=8.3.4",
+ ]
+ 
+ [project.scripts]
+ opprice = "opprice.cli:app"
+ 
+ [tool.setuptools.packages.find]
+ where = ["."]
+ include = ["opprice*"]
+ 
+ [tool.pytest.ini_options]
+ testpaths = ["tests"]
