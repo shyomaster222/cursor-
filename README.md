@@ -7,6 +7,8 @@ A comprehensive tool for downloading and scraping web content to create knowledg
 - **Web Scraping**: Extract content from any URL with intelligent content detection
 - **Site-wide Scraping**: Download entire websites using sitemaps or crawling
 - **Documentation Scraper**: Optimized scraping for documentation sites
+- **Anna's Archive Integration**: Search and download books, papers, and documents
+- **Document Processing**: Extract text from PDFs, EPUBs, and other formats
 - **Multiple Output Formats**:
   - Markdown (for Perplexity Spaces)
   - Plain text with metadata (for Claude Projects)
@@ -141,6 +143,70 @@ ai-trainer discover URL
 ai-trainer discover https://docs.example.com
 ```
 
+## Anna's Archive Commands
+
+Search and download books, papers, and documents from Anna's Archive.
+
+### `archive search` - Search for Books/Documents
+
+```bash
+ai-trainer archive search [OPTIONS] QUERY
+
+Options:
+  -t, --type TYPE       File type: pdf, epub, mobi, any (default: any)
+  -s, --source SOURCE   Source: libgen, zlib, any (default: any)
+  -l, --language LANG   Language code (e.g., 'en', 'es')
+  --max-results INT     Maximum results to show (default: 20)
+  --json-output         Output as JSON
+
+# Examples
+ai-trainer archive search "machine learning"
+ai-trainer archive search "python programming" -t pdf -l en
+ai-trainer archive search "deep learning" --max-results 50
+```
+
+### `archive download` - Download a Document
+
+```bash
+ai-trainer archive download [OPTIONS] MD5_OR_URL
+
+Options:
+  -o, --output PATH       Output directory (default: ./downloads)
+  --filename TEXT         Custom filename
+  --process / --no-process  Process for knowledge base (default: no)
+  -f, --format FORMAT     Output format: markdown, claude, json
+
+# Examples
+ai-trainer archive download abc123def456
+ai-trainer archive download abc123 --process -f claude
+```
+
+### `archive info` - Get Document Details
+
+```bash
+ai-trainer archive info MD5_OR_URL
+
+# Example
+ai-trainer archive info abc123def456
+```
+
+### `archive build-kb` - Build Knowledge Base from Books
+
+```bash
+ai-trainer archive build-kb [OPTIONS] QUERY
+
+Options:
+  -o, --output PATH     Output directory (default: ./knowledge_base)
+  --max-books INT       Maximum books to download (default: 5)
+  -t, --type TYPE       Preferred file type: pdf, epub, any
+  -f, --format FORMAT   Output format: markdown, claude, json, all
+  --name TEXT           Name for the knowledge base
+
+# Examples
+ai-trainer archive build-kb "machine learning" --max-books 10
+ai-trainer archive build-kb "python" -t pdf -f claude --name "Python Books"
+```
+
 ## Output Formats
 
 ### Markdown (for Perplexity Spaces)
@@ -256,6 +322,53 @@ perplexity = PerplexityFormatter()
 perplexity.save_as_space(processed_pages, "My Knowledge Base")
 ```
 
+### Anna's Archive API
+
+```python
+from ai_advisor_trainer import (
+    AnnasArchiveClient,
+    FileType,
+    Source,
+    DocumentProcessor
+)
+
+# Initialize client
+client = AnnasArchiveClient()
+
+# Search for books
+results = client.search(
+    "machine learning",
+    file_type=FileType.PDF,
+    language="en"
+)
+
+for book in results.results:
+    print(f"{book.title} by {book.author} ({book.file_size})")
+
+# Get document details
+details = client.get_details("abc123md5hash")
+print(details.description)
+print(details.download_urls)
+
+# Download a book
+from pathlib import Path
+downloaded = client.download(
+    "abc123md5hash",
+    output_dir=Path("./downloads")
+)
+
+# Process downloaded document
+processor = DocumentProcessor()
+doc = processor.process(downloaded)
+print(f"Extracted {doc.word_count} words")
+print(doc.markdown)
+
+# Chunk for knowledge base
+chunks = processor.chunk_document(doc, chunk_size=4000)
+for i, chunk in enumerate(chunks):
+    print(f"Chunk {i+1}: {len(chunk)} chars")
+```
+
 ## Configuration
 
 ### Scraper Configuration
@@ -337,24 +450,26 @@ ai-trainer scrape \
 
 ```
 ai_advisor_trainer/
-├── __init__.py           # Package initialization
-├── cli.py                # Command-line interface
-├── config.py             # Configuration dataclasses
+├── __init__.py              # Package initialization
+├── cli.py                   # Command-line interface
+├── config.py                # Configuration dataclasses
 ├── scrapers/
 │   ├── __init__.py
-│   ├── web_scraper.py    # Core web scraping
-│   └── sitemap_scraper.py # Site-wide scraping
+│   ├── web_scraper.py       # Core web scraping
+│   ├── sitemap_scraper.py   # Site-wide scraping
+│   └── annas_archive.py     # Anna's Archive API client
 ├── processors/
 │   ├── __init__.py
-│   └── content_processor.py # Content cleaning
+│   ├── content_processor.py # HTML content cleaning
+│   └── document_processor.py # PDF/EPUB processing
 ├── formatters/
 │   ├── __init__.py
-│   ├── base_formatter.py   # Base formatter class
+│   ├── base_formatter.py    # Base formatter class
 │   ├── markdown_formatter.py # Markdown/Perplexity
-│   └── claude_formatter.py   # Claude Projects/JSON
+│   └── claude_formatter.py  # Claude Projects/JSON
 └── utils/
     ├── __init__.py
-    └── helpers.py          # Utility functions
+    └── helpers.py           # Utility functions
 ```
 
 ## Dependencies

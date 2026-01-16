@@ -13,7 +13,8 @@ from rich.panel import Panel
 from rich import print as rprint
 
 from .scrapers import WebScraper, AsyncWebScraper, SitemapScraper, DocumentationScraper
-from .processors import ContentProcessor, TrafilaturaProcessor
+from .scrapers import AnnasArchiveClient, FileType, Source
+from .processors import ContentProcessor, TrafilaturaProcessor, DocumentProcessor
 from .formatters import (
     MarkdownFormatter,
     PerplexityFormatter,
@@ -475,6 +476,495 @@ def save_content(processed: list, format: str, output_config: OutputConfig) -> L
         saved_files.extend(paths)
 
     return saved_files
+
+
+# ============================================================================
+# Anna's Archive Commands
+# ============================================================================
+
+@cli.group()
+def archive():
+    """
+    Anna's Archive commands for books and documents
+
+    Search and download books, papers, and documents from Anna's Archive
+    for building knowledge bases.
+    """
+    pass
+
+
+@archive.command("search")
+@click.argument("query")
+@click.option(
+    "--type", "-t",
+    type=click.Choice(["pdf", "epub", "mobi", "any"]),
+    default="any",
+    help="Filter by file type"
+)
+@click.option(
+    "--source", "-s",
+    type=click.Choice(["libgen", "zlib", "any"]),
+    default="any",
+    help="Filter by source library"
+)
+@click.option(
+    "--language", "-l",
+    type=str,
+    default="",
+    help="Filter by language (e.g., 'en', 'es')"
+)
+@click.option(
+    "--max-results",
+    type=int,
+    default=20,
+    help="Maximum results to show"
+)
+@click.option(
+    "--json-output",
+    is_flag=True,
+    help="Output results as JSON"
+)
+def archive_search(query: str, type: str, source: str, language: str, max_results: int, json_output: bool):
+    """
+    Search Anna's Archive for books and documents
+
+    Examples:
+
+        ai-trainer archive search "machine learning"
+
+        ai-trainer archive search "python programming" -t pdf -l en
+
+        ai-trainer archive search "deep learning" --max-results 50
+    """
+    console.print(Panel.fit(
+        f"[bold blue]Anna's Archive Search[/bold blue]\n"
+        f"Query: {query}",
+        title="Searching"
+    ))
+
+    # Map options to enums
+    file_type_map = {
+        "pdf": FileType.PDF,
+        "epub": FileType.EPUB,
+        "mobi": FileType.MOBI,
+        "any": FileType.ANY,
+    }
+    source_map = {
+        "libgen": Source.LIBGEN,
+        "zlib": Source.ZLIB,
+        "any": Source.ANY,
+    }
+
+    client = AnnasArchiveClient()
+
+    with console.status("[bold green]Searching Anna's Archive..."):
+        response = client.search(
+            query=query,
+            file_type=file_type_map.get(type, FileType.ANY),
+            source=source_map.get(source, Source.ANY),
+            language=language,
+        )
+
+    if json_output:
+        import json
+        console.print(json.dumps(response.to_dict(), indent=2))
+        return
+
+    if not response.results:
+        console.print("[yellow]No results found[/yellow]")
+        return
+
+    console.print(f"\n[green]Found {response.total_results} results[/green] (showing {min(len(response.results), max_results)})\n")
+
+    # Display results table
+    table = Table(title="Search Results")
+    table.add_column("#", style="dim", width=4)
+    table.add_column("Title", style="cyan", max_width=45)
+    table.add_column("Author", style="green", max_width=25)
+    table.add_column("Type", style="yellow", width=6)
+    table.add_column("Size", style="magenta", width=10)
+    table.add_column("Year", style="dim", width=6)
+
+    for i, result in enumerate(response.results[:max_results], 1):
+        table.add_row(
+            str(i),
+            result.title[:45] if result.title else "Unknown",
+            result.author[:25] if result.author else "Unknown",
+            result.file_type or "?",
+            result.file_size or "?",
+            result.year or "?"
+        )
+
+    console.print(table)
+
+    # Save results for reference
+    output_file = "search_results.json"
+    import json
+    with open(output_file, "w") as f:
+        json.dump(response.to_dict(), f, indent=2)
+    console.print(f"\n[dim]Results saved to {output_file}[/dim]")
+
+
+@archive.command("download")
+@click.argument("md5_or_url")
+@click.option(
+    "--output", "-o",
+    type=click.Path(),
+    default="./downloads",
+    help="Output directory"
+)
+@click.option(
+    "--filename",
+    type=str,
+    default=None,
+    help="Custom filename for download"
+)
+@click.option(
+    "--process/--no-process",
+    default=False,
+    help="Process downloaded file for knowledge base"
+)
+@click.option(
+    "--format", "-f",
+    type=click.Choice(["markdown", "claude", "json"]),
+    default="claude",
+    help="Output format for processed content"
+)
+def archive_download(md5_or_url: str, output: str, filename: str, process: bool, format: str):
+    """
+    Download a book/document from Anna's Archive
+
+    Examples:
+
+        ai-trainer archive download abc123def456
+
+        ai-trainer archive download https://annas-archive.org/md5/abc123 -o ./books
+
+        ai-trainer archive download abc123 --process -f claude
+    """
+    output_path = Path(output)
+    output_path.mkdir(parents=True, exist_ok=True)
+
+    console.print(Panel.fit(
+        f"[bold blue]Anna's Archive Download[/bold blue]\n"
+        f"Target: {md5_or_url[:50]}...",
+        title="Downloading"
+    ))
+
+    client = AnnasArchiveClient()
+
+    # Get details first
+    with console.status("[bold green]Getting download links..."):
+        details = client.get_details(md5_or_url)
+
+    if not details:
+        console.print("[red]Could not find document[/red]")
+        return
+
+    console.print(f"[cyan]Title:[/cyan] {details.title}")
+    console.print(f"[cyan]Author:[/cyan] {details.author}")
+    console.print(f"[cyan]Type:[/cyan] {details.file_type}")
+    console.print(f"[cyan]Download links found:[/cyan] {len(details.download_urls)}")
+
+    if not details.download_urls:
+        console.print("[red]No download links available[/red]")
+        return
+
+    # Download
+    downloaded_path = None
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TaskProgressColumn(),
+        console=console,
+    ) as progress:
+        task = progress.add_task("[cyan]Downloading...", total=100)
+
+        def progress_callback(downloaded, total):
+            if total > 0:
+                progress.update(task, completed=int(downloaded / total * 100))
+
+        downloaded_path = client.download(
+            md5_or_url,
+            output_path,
+            filename=filename,
+            progress_callback=progress_callback
+        )
+
+    if downloaded_path:
+        console.print(f"\n[green]Downloaded:[/green] {downloaded_path}")
+
+        # Process if requested
+        if process:
+            console.print("\n[cyan]Processing document for knowledge base...[/cyan]")
+
+            doc_processor = DocumentProcessor()
+            processed = doc_processor.process(downloaded_path)
+
+            if processed.success:
+                console.print(f"[green]Processed:[/green] {processed.word_count} words extracted")
+
+                # Save in requested format
+                processed_output = output_path / "processed"
+                processed_output.mkdir(exist_ok=True)
+
+                if format == "markdown":
+                    out_file = processed_output / f"{processed.title}.md"
+                    out_file.write_text(processed.markdown)
+                elif format == "claude":
+                    out_file = processed_output / f"{processed.title}.txt"
+                    content = f"""============================================================
+TITLE: {processed.title}
+AUTHOR: {processed.author}
+SOURCE: Anna's Archive
+FILE: {processed.file_path.name}
+WORD COUNT: {processed.word_count}
+============================================================
+
+{processed.content}
+"""
+                    out_file.write_text(content)
+                else:  # json
+                    import json
+                    out_file = processed_output / f"{processed.title}.json"
+                    out_file.write_text(json.dumps(processed.to_dict(), indent=2))
+
+                console.print(f"[green]Saved processed content:[/green] {out_file}")
+            else:
+                console.print(f"[yellow]Processing failed:[/yellow] {processed.error}")
+    else:
+        console.print("[red]Download failed[/red]")
+
+
+@archive.command("info")
+@click.argument("md5_or_url")
+def archive_info(md5_or_url: str):
+    """
+    Get detailed information about a document
+
+    Examples:
+
+        ai-trainer archive info abc123def456
+
+        ai-trainer archive info https://annas-archive.org/md5/abc123
+    """
+    client = AnnasArchiveClient()
+
+    with console.status("[bold green]Fetching details..."):
+        details = client.get_details(md5_or_url)
+
+    if not details:
+        console.print("[red]Could not find document[/red]")
+        return
+
+    # Display details
+    console.print(Panel.fit(
+        f"[bold cyan]{details.title}[/bold cyan]",
+        title="Document Details"
+    ))
+
+    info_table = Table(show_header=False, box=None)
+    info_table.add_column("Field", style="bold")
+    info_table.add_column("Value")
+
+    info_table.add_row("Title", details.title)
+    info_table.add_row("Author", details.author or "Unknown")
+    info_table.add_row("Publisher", details.publisher or "Unknown")
+    info_table.add_row("Year", details.year or "Unknown")
+    info_table.add_row("Language", details.language or "Unknown")
+    info_table.add_row("Format", details.file_type or "Unknown")
+    info_table.add_row("Size", details.file_size or "Unknown")
+    info_table.add_row("Pages", str(details.pages) if details.pages else "Unknown")
+    info_table.add_row("ISBN", details.isbn or "Unknown")
+    info_table.add_row("MD5", details.md5 or "Unknown")
+
+    console.print(info_table)
+
+    if details.description:
+        console.print("\n[bold]Description:[/bold]")
+        console.print(details.description[:500] + "..." if len(details.description) > 500 else details.description)
+
+    if details.download_urls:
+        console.print(f"\n[bold]Download Links:[/bold] {len(details.download_urls)} available")
+        for i, url in enumerate(details.download_urls[:5], 1):
+            console.print(f"  {i}. {url[:80]}...")
+
+
+@archive.command("build-kb")
+@click.argument("query")
+@click.option(
+    "--output", "-o",
+    type=click.Path(),
+    default="./knowledge_base",
+    help="Output directory"
+)
+@click.option(
+    "--max-books",
+    type=int,
+    default=5,
+    help="Maximum books to download"
+)
+@click.option(
+    "--type", "-t",
+    type=click.Choice(["pdf", "epub", "any"]),
+    default="pdf",
+    help="Preferred file type"
+)
+@click.option(
+    "--format", "-f",
+    type=click.Choice(["markdown", "claude", "json", "all"]),
+    default="claude",
+    help="Output format for knowledge base"
+)
+@click.option(
+    "--name",
+    type=str,
+    default=None,
+    help="Name for the knowledge base"
+)
+def archive_build_kb(query: str, output: str, max_books: int, type: str, format: str, name: str):
+    """
+    Build a knowledge base from Anna's Archive search results
+
+    Searches, downloads, and processes multiple books into a knowledge base.
+
+    Examples:
+
+        ai-trainer archive build-kb "machine learning" --max-books 10
+
+        ai-trainer archive build-kb "python" -t pdf -f claude --name "Python Books"
+    """
+    output_path = Path(output)
+    output_path.mkdir(parents=True, exist_ok=True)
+
+    kb_name = name or f"{query} Knowledge Base"
+
+    console.print(Panel.fit(
+        f"[bold blue]Building Knowledge Base[/bold blue]\n"
+        f"Query: {query}\n"
+        f"Max books: {max_books}\n"
+        f"Name: {kb_name}",
+        title="Anna's Archive KB Builder"
+    ))
+
+    # Map file type
+    file_type_map = {
+        "pdf": FileType.PDF,
+        "epub": FileType.EPUB,
+        "any": FileType.ANY,
+    }
+
+    client = AnnasArchiveClient()
+    doc_processor = DocumentProcessor()
+
+    # Search
+    console.print("\n[cyan]Step 1: Searching...[/cyan]")
+    with console.status("[bold green]Searching Anna's Archive..."):
+        response = client.search(
+            query=query,
+            file_type=file_type_map.get(type, FileType.ANY),
+        )
+
+    if not response.results:
+        console.print("[red]No results found[/red]")
+        return
+
+    console.print(f"[green]Found {len(response.results)} results[/green]")
+
+    # Download and process
+    console.print(f"\n[cyan]Step 2: Downloading top {max_books} books...[/cyan]")
+
+    downloads_dir = output_path / "downloads"
+    downloads_dir.mkdir(exist_ok=True)
+
+    processed_docs = []
+    for i, result in enumerate(response.results[:max_books], 1):
+        console.print(f"\n[bold]({i}/{max_books})[/bold] {result.title[:50]}...")
+
+        # Download
+        downloaded_path = client.download(
+            result.md5 or result.detail_url,
+            downloads_dir
+        )
+
+        if downloaded_path:
+            console.print(f"  [green]Downloaded[/green]")
+
+            # Process
+            processed = doc_processor.process(downloaded_path)
+            if processed.success:
+                console.print(f"  [green]Processed[/green]: {processed.word_count} words")
+                processed_docs.append(processed)
+            else:
+                console.print(f"  [yellow]Processing failed[/yellow]: {processed.error}")
+        else:
+            console.print(f"  [red]Download failed[/red]")
+
+    if not processed_docs:
+        console.print("\n[red]No documents were successfully processed[/red]")
+        return
+
+    # Save knowledge base
+    console.print(f"\n[cyan]Step 3: Creating knowledge base...[/cyan]")
+
+    kb_dir = output_path / "knowledge_base"
+    kb_dir.mkdir(exist_ok=True)
+
+    formats_to_save = ["markdown", "claude", "json"] if format == "all" else [format]
+
+    for fmt in formats_to_save:
+        fmt_dir = kb_dir / fmt
+        fmt_dir.mkdir(exist_ok=True)
+
+        for doc in processed_docs:
+            if fmt == "markdown":
+                out_file = fmt_dir / f"{doc.title[:50]}.md"
+                out_file.write_text(doc.markdown)
+            elif fmt == "claude":
+                out_file = fmt_dir / f"{doc.title[:50]}.txt"
+                content = f"""============================================================
+TITLE: {doc.title}
+AUTHOR: {doc.author}
+SOURCE: Anna's Archive
+WORDS: {doc.word_count}
+============================================================
+
+{doc.content}
+"""
+                out_file.write_text(content)
+            else:  # json
+                import json
+                out_file = fmt_dir / f"{doc.title[:50]}.json"
+                out_file.write_text(json.dumps(doc.to_dict(), indent=2, default=str))
+
+    # Create manifest
+    manifest_path = kb_dir / "MANIFEST.md"
+    manifest_lines = [
+        f"# {kb_name}",
+        "",
+        f"Generated from Anna's Archive search: \"{query}\"",
+        f"",
+        f"## Statistics",
+        f"- Total documents: {len(processed_docs)}",
+        f"- Total words: {sum(d.word_count for d in processed_docs):,}",
+        "",
+        "## Documents",
+        "",
+    ]
+    for doc in processed_docs:
+        manifest_lines.append(f"### {doc.title}")
+        manifest_lines.append(f"- Author: {doc.author or 'Unknown'}")
+        manifest_lines.append(f"- Words: {doc.word_count:,}")
+        manifest_lines.append(f"- File: {doc.file_path.name}")
+        manifest_lines.append("")
+
+    manifest_path.write_text("\n".join(manifest_lines))
+
+    console.print(f"\n[green]Knowledge base created successfully![/green]")
+    console.print(f"[green]Location:[/green] {kb_dir}")
+    console.print(f"[green]Documents:[/green] {len(processed_docs)}")
+    console.print(f"[green]Total words:[/green] {sum(d.word_count for d in processed_docs):,}")
 
 
 def main():
